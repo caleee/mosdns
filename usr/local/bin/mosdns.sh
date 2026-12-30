@@ -12,7 +12,7 @@
 # For crontab(root): 0 3 * * * /bin/sh /usr/local/bin/mosdns.sh update-rules
 # !!! Warning: Ensure that you understand every command's behaviour and be careful when identifying large files
 # ! OS compatibility: 'Debian','Ubuntu','RedHat','CentOS','Fedora','Alpine'
-# ! Necessary services or software: 'sh','systemd or openrc','apt-get or yum or apk','curl','unzip','tar','dig'
+# ! Necessary services or software: 'sh','systemd or openrc','apt-get or yum or apk','curl','unzip','tar','dig','sha256sum'
 # This script will create a log file in /var/log/mosdns/mosdns.sh.log
 #
 
@@ -171,6 +171,19 @@ install_dependencies() {
     log "INFO" "Dependencies installed successfully" "install_dependencies" "$LINENO"
 }
 
+# Function: Download a file trying multiple mirror URLs in order
+download_with_fallback() {
+    _dl_timeout="$1"
+    shift
+    for _dl_url in "$@"; do
+        if curl --connect-timeout 5 -m "$_dl_timeout" --ipv4 -kfsSLO "$_dl_url"; then
+            return 0
+        fi
+        log "WARNING" "Download failed: $_dl_url" "curl" "$LINENO"
+    done
+    return 1
+}
+
 # Function: Download mosdns binary
 download_mosdns() {
     log "INFO" "Downloading mosdns" "download_mosdns" "$LINENO"
@@ -183,19 +196,11 @@ download_mosdns() {
         exit 1
     fi
 
-    if curl --connect-timeout 5 -m 90 --ipv4 -kfsSLO "$_url"; then
+    if download_with_fallback 90 "$_url" "https://gh-proxy.com/$_url" "https://ghproxy.net/$_url"; then
         log "INFO" "Download successful" "download_mosdns" "$LINENO"
     else
-        log "WARNING" "Direct download failed, retrying with proxy" "curl" "$LINENO"
-        _proxy_url="https://gh-proxy.com/$_url"
-        if ! curl --connect-timeout 5 -m 90 --ipv4 -kfsSLO "$_proxy_url"; then
-            log "WARNING" "Proxy download failed, trying mirror" "curl" "$LINENO"
-            _mirror_url="https://ghproxy.net/$_url"
-            if ! curl --connect-timeout 5 -m 90 --ipv4 -kfsSLO "$_mirror_url"; then
-                log "ERROR" "All download attempts failed" "curl" "$LINENO"
-                exit 1
-            fi
-        fi
+        log "ERROR" "All download attempts failed" "curl" "$LINENO"
+        exit 1
     fi
 
     _file=$(basename "$_url")
@@ -211,20 +216,14 @@ download_mosdns() {
 download_config() {
     log "INFO" "Downloading mosdns config" "download_config" "$LINENO"
 
-    if curl --connect-timeout 5 -m 20 --ipv4 -kfsSLO \
-        "https://testingcf.jsdelivr.net/gh/caleee/mosdns@main/etc/mosdns/config.yaml"; then
+    if download_with_fallback 20 \
+        "https://testingcf.jsdelivr.net/gh/caleee/mosdns@main/etc/mosdns/config.yaml" \
+        "https://cdn.jsdelivr.net/gh/caleee/mosdns@main/etc/mosdns/config.yaml" \
+        "https://fastly.jsdelivr.net/gh/caleee/mosdns@main/etc/mosdns/config.yaml"; then
         log "INFO" "Download successful" "download_config" "$LINENO"
     else
-        log "WARNING" "Direct download failed, trying alternative CDN" "curl" "$LINENO"
-        if ! curl --connect-timeout 5 -m 20 --ipv4 -kfsSLO \
-            "https://cdn.jsdelivr.net/gh/caleee/mosdns@main/etc/mosdns/config.yaml"; then
-            log "WARNING" "CDN download failed, trying proxy" "curl" "$LINENO"
-            if ! curl --connect-timeout 5 -m 20 --ipv4 -kfsSLO \
-                "https://fastly.jsdelivr.net/gh/caleee/mosdns@main/etc/mosdns/config.yaml"; then
-                log "ERROR" "All download attempts failed" "curl" "$LINENO"
-                exit 1
-            fi
-        fi
+        log "ERROR" "All download attempts failed" "curl" "$LINENO"
+        exit 1
     fi
 
     log "INFO" "Downloaded mosdns config successfully" "download_config" "$LINENO"
@@ -242,19 +241,24 @@ download_rules() {
         exit 1
     fi
 
-    if curl --connect-timeout 5 -m 60 --ipv4 -kfsSLO "$_url"; then
+    if download_with_fallback 60 "$_url" "https://gh-proxy.com/$_url" "https://ghproxy.net/$_url"; then
         log "INFO" "Download successful" "download_rules" "$LINENO"
     else
-        log "WARNING" "Direct download failed, retrying with proxy" "curl" "$LINENO"
-        _proxy_url="https://gh-proxy.com/$_url"
-        if ! curl --connect-timeout 5 -m 60 --ipv4 -kfsSLO "$_proxy_url"; then
-            log "WARNING" "Proxy download failed, trying mirror" "curl" "$LINENO"
-            _mirror_url="https://ghproxy.net/$_url"
-            if ! curl --connect-timeout 5 -m 60 --ipv4 -kfsSLO "$_mirror_url"; then
-                log "ERROR" "All download attempts failed" "curl" "$LINENO"
-                exit 1
-            fi
-        fi
+        log "ERROR" "All download attempts failed" "curl" "$LINENO"
+        exit 1
+    fi
+
+    _sha_url="${_url}.sha256sum"
+    if download_with_fallback 60 "$_sha_url" "https://gh-proxy.com/$_sha_url" "https://ghproxy.net/$_sha_url"; then
+        log "INFO" "Downloaded rules checksum" "download_rules" "$LINENO"
+    else
+        log "ERROR" "Failed to download rules checksum" "curl" "$LINENO"
+        exit 1
+    fi
+
+    if ! sha256sum -c mosdns-rule.tar.gz.sha256sum; then
+        log "ERROR" "Checksum verification failed for rules archive" "sha256sum" "$LINENO"
+        exit 1
     fi
 
     log "INFO" "Downloaded rules successfully" "download_rules" "$LINENO"
@@ -407,9 +411,10 @@ service_status() {
         return 1
     fi
 
-    mosdns_port=$(grep -m 1 "listen:.*:[0-9]\+" "$mosdns_dir/config.yaml" | awk -F':' '{print $NF}')
-    # Default port if not modified in calee/mosdns:/etc/mosdns/config.yaml
-    : "${mosdns_port:=5353}"
+    mosdns_port=$(sed -n 's/^[[:space:]]*-*[[:space:]]*listen:[[:space:]]*["'\'']\{0,1\}.*:\([0-9][0-9]*\)["'\'']\{0,1\}[[:space:]]*$/\1/p' "$mosdns_dir/config.yaml" | head -n 1)
+    case "$mosdns_port" in
+    '' | *[!0-9]*) mosdns_port=5353 ;;
+    esac
 
     for domain in "baidu.com" "example.org"; do
         if ! dig @127.0.0.1 -p "$mosdns_port" "$domain" +short >/dev/null 2>&1; then

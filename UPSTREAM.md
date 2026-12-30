@@ -13,6 +13,17 @@
   - 夹具轮：向空的 `blocklist.txt`/`whitelist.txt`/`redirect.txt`/`ddnslist.txt` 追加测试规则并重启，验证 blocklist、whitelist 优先级、redirect、ddns TTL=5，结束后恢复
 - 失败处理：若上游更新导致配置加载或查询失败，需修复本仓库配置/脚本（或在工作流中显式适配）后再更新本记录
 
+## 发布资产契约
+
+`auto_v2dat.yml` 发布、所有消费方（`Dockerfile`、`docker/mosdns-rule-update_for_docker.sh`、`usr/local/bin/mosdns.sh`、`upstream_smoke.yml`）共同依赖的接口：
+
+- Release 标签：`vYYYYMMDD`（每周一 00:00 UTC 生成；归档 sha256 与最新 Release 相同则不发布）
+- 资产：
+  - `mosdns-rule.tar.gz`：确定性 GNU tar+gzip 归档（`--sort=name`、固定 mtime/owner），内容相同则 sha256 相同
+  - `mosdns-rule.tar.gz.sha256sum`：标准 `sha256sum` 输出，仅一行 `<64位sha256>  mosdns-rule.tar.gz`
+- 归档布局：仅允许父目录条目 `etc/`、`etc/mosdns/`、`etc/mosdns/rule/` 及 `etc/mosdns/rule/*.txt`（含仓库静态规则与每周生成的 GEOIP/GEOSITE 规则）
+- 消费方约束：下载后必须先 `sha256sum -c` 校验再解压到 `/`；由 `auto_v2dat.yml`（生产）与 `upstream_smoke.yml`（消费）双向检查布局与格式
+
 ## 发布周期
 
 - 规则归档：每周一 00:00 UTC（`auto_v2dat.yml`）生成并发布 `vYYYYMMDD` Release
@@ -22,6 +33,6 @@
 
 | 验证日期 | mosdns 二进制 | 规则 Release | v2dat 上游提交 | Docker 基镜像 | 结果 |
 |---|---|---|---|---|---|
-| 2026-12-30 | v5.3.4（2026-01-11） | v20261229 | `47b8ee5`（最后提交 2022-12-15，构建时取 HEAD） | `irinesistiana/mosdns:latest`（v5.3.4，Docker Hub 更新 2026-01-11） | 本地 v5.3.4 实测通过：配置加载、全部插件启动、本地解析查询正常；GitHub Actions 首次运行待合并后触发 |
+| 2026-12-30 | v5.3.4（2026-01-11） | v20261229 | `47b8ee5`（最后提交 2022-12-15，构建时取 HEAD） | `irinesistiana/mosdns:latest`（v5.3.4，Docker Hub 更新 2026-01-11） | 本地 v5.3.4 实测通过；GitHub Actions 2026-12-30 首次运行通过（PR #10 与 main push，`upstream_smoke` success；对应新增归档契约检查前版本，本分支新增检查待本分支推送/PR 首跑） |
 
 > 上游发布新版本或工作流验证通过后，在此表追加/更新一行。

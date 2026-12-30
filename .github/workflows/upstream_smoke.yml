@@ -41,6 +41,7 @@ jobs:
           mkdir -p rules
           gh release download -R "$GITHUB_REPOSITORY" --pattern "mosdns-rule.tar.gz" --pattern "mosdns-rule.tar.gz.sha256sum" --dir rules
           (cd rules && sha256sum -c mosdns-rule.tar.gz.sha256sum)
+          bash .github/scripts/verify_rule_archive.sh rules/mosdns-rule.tar.gz rules/mosdns-rule.tar.gz.sha256sum
           gh release view -R "$GITHUB_REPOSITORY" --json tagName --jq .tagName > rules.tag
           sudo mkdir -p /etc/mosdns
           sudo tar -xzf rules/mosdns-rule.tar.gz -C /
