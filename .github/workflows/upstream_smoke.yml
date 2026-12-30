@@ -1,0 +1,76 @@
+name: upstream_smoke
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '0 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upstream-smoke-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download latest mosdns binary
+        run: |
+          set -e
+          mkdir -p bin
+          gh release download -R IrineSistiana/mosdns --pattern mosdns-linux-amd64.zip --dir bin
+          unzip -q -o bin/mosdns-linux-amd64.zip -d bin
+          chmod +x bin/mosdns
+          bin/mosdns version
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Download latest rule release and deploy config
+        run: |
+          set -e
+          mkdir -p rules
+          gh release download -R "$GITHUB_REPOSITORY" --pattern "mosdns-rule.tar.gz" --pattern "mosdns-rule.tar.gz.sha256sum" --dir rules
+          (cd rules && sha256sum -c mosdns-rule.tar.gz.sha256sum)
+          gh release view -R "$GITHUB_REPOSITORY" --json tagName --jq .tagName > rules.tag
+          sudo mkdir -p /etc/mosdns
+          sudo tar -xzf rules/mosdns-rule.tar.gz -C /
+          sudo cp etc/mosdns/rule/*.txt /etc/mosdns/rule/
+          sudo cp etc/mosdns/config.yaml /etc/mosdns/config.yaml
+          sudo chown -R "$(id -u):$(id -g)" /etc/mosdns
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Run deployment smoke tests
+        run: |
+          set -e
+          if ! command -v dig >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq dnsutils
+          fi
+          MOSDNS_BIN="$PWD/bin/mosdns" \
+          MOSDNS_CONFIG=/etc/mosdns/config.yaml \
+          MOSDNS_DIR=/etc/mosdns \
+          MOSDNS_PORT=5353 \
+          MOSDNS_LOG=/tmp/mosdns-smoke.log \
+          bash .github/scripts/smoke_test.sh
+
+      - name: Write version summary
+        if: always()
+        run: |
+          mosdns_version=$(bin/mosdns version 2>/dev/null | head -n 1 || true)
+          {
+            echo "### Upstream smoke test"
+            echo "- result: ${{ job.status }}"
+            echo "- mosdns: ${mosdns_version:-unknown}"
+            echo "- rules release: $(cat rules.tag 2>/dev/null || echo unknown)"
+          } >> "$GITHUB_STEP_SUMMARY"
