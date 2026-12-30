@@ -14,7 +14,19 @@ Linux上快速部署使用[mosdns](https://github.com/IrineSistiana/mosdns)，�
 - [配置文件](https://github.com/caleee/mosdns/blob/main/etc/mosdns/config.yaml)是一个即用的配置，常用功能和规则已设置，详见下方 [配置说明](### 配置说明)
 
 - **[Releases](https://github.com/caleee/mosdns/releases)** `mosdns-rule.tar.gz`包含配置文件所需的规则文件（解压后位于`etc/mosdns/rule/`），其中的`GEOIP`(IP分流数据)、`GEOSITE`(域名数据)每周从上游拉取，由`Actions`自动发布为 release 资产，不再提交进 git 历史；仓库内`etc/mosdns/rule/`仅保留静态自定义规则。
-- [GitHub Actions](https://github.com/caleee/mosdns/tree/main/.github/workflows) 构建docker镜像（每日检测上游 mosdns 新版本，有新版本时自动构建发布）、每日上游兼容性冒烟验证等功能 [镜像地址](https://hub.docker.com/r/caleee/mosdns)，已验证上游版本见 [UPSTREAM.md](UPSTREAM.md)
+- [GitHub Actions](https://github.com/caleee/mosdns/tree/main/.github/workflows) 构建docker镜像（每日检测上游 mosdns 新版本，有新版本时自动构建发布）、每日上游兼容性冒烟验证、shell 脚本静态检查等功能 [镜像地址](https://hub.docker.com/r/caleee/mosdns)，已验证上游版本见 [UPSTREAM.md](UPSTREAM.md)
+
+## 项目结构
+
+| 路径 | 职责 | 接口 / 约束 |
+|---|---|---|
+| `usr/local/bin/mosdns.sh` | Linux 安装/升级/规则更新/卸载 | CLI 子命令；单文件设计，由 README 直接 `curl` 执行，不依赖仓库内其他脚本 |
+| `etc/mosdns/config.yaml` | mosdns 默认配置 | 上游 mosdns 配置格式；引用的规则文件由静态规则与 Release 归档提供，依赖清单由 `.github/scripts/smoke_test.sh` 审计 |
+| `.github/scripts/smoke_test.sh` | 部署冒烟测试 | 输入 `MOSDNS_BIN`/`MOSDNS_CONFIG`/`MOSDNS_DIR`/`MOSDNS_PORT`/`MOSDNS_LOG`；输出 `PASS`/`FAIL` 与退出码 |
+| `.github/workflows/` | 规则发布（`auto_v2dat`）、镜像构建（`auto_image`）、上游兼容性冒烟（`upstream_smoke`）、脚本静态检查（`script_lint`）、旧 Release 清理（`auto_delete`） | 发布资产契约见 [`UPSTREAM.md`](UPSTREAM.md) |
+| `Dockerfile`、`docker/` | 镜像构建、容器内规则更新、compose 示例 | 运行期依赖容器重启策略（规则变更后重启） |
+
+架构约定保持轻量：本仓是配置分发/运维工具仓，不套用分层应用框架；修改 `etc/mosdns/config.yaml` 或发布资产格式后需同步更新契约文档并跑上游冒烟。
 
 ### 快速开始
 
@@ -89,11 +101,15 @@ curl -sSL https://testingcf.jsdelivr.net/gh/caleee/mosdns@main/usr/local/bin/mos
 
 build - [Dockerfile](https://github.com/caleee/mosdns/blob/main/Dockerfile)
 
+> 构建需使用 BuildKit（`docker buildx build` 或 `DOCKER_BUILDKIT=1 docker build`）：基础镜像声明了 `VOLUME /etc/mosdns`，legacy builder 会丢弃该路径上的构建写入。
+
 ```bash
 docker pull caleee/mosdns:latest
 ```
 
 这里给出使用示例，仅供参考，不保证可用，请自行研究
+
+镜像构建时下载并校验最新规则归档，指纹保存在 `/etc/mosdns/rule-release.sha256`；容器内每日规则更新会先比较指纹，规则未变化则跳过，有变化时校验并解压后向容器主进程发送 `SIGTERM`，由容器重启策略重新拉起以加载新规则，因此运行容器需配合重启策略（示例已带 `--restart always` / `restart: always`）。
 
 docker command
 
@@ -101,11 +117,13 @@ docker command
 docker run -d \
   --name mosdns \
   --restart always \
-  -p 5353:53/udp \
-  -p 5353:53/tcp \
-  -v /etc/mosdns:/etc/mosdns \
+  -p 5353:5353/udp \
+  -p 5353:5353/tcp \
+  -v mosdns_data:/etc/mosdns \
   caleee/mosdns:latest
 ```
+
+> 使用命名卷（`mosdns_data`）时，首次启动会由 Docker 从镜像初始化 `/etc/mosdns`。若改用 bind mount（如 `-v /etc/mosdns:/etc/mosdns`），空宿主目录会遮蔽镜像内自带的 `config.yaml` 与 `rule/`，请先运行安装脚本或手动放入配置与规则。
 
 docker-compose.yml
 
@@ -116,10 +134,12 @@ services:
     image: caleee/mosdns:latest
     restart: always
     ports:
-    - "5353:53/udp"
-    - "5353:53/tcp"
+    - "5353:5353/udp"
+    - "5353:5353/tcp"
     volumes:
-    - /etc/mosdns:/etc/mosdns
+    - mosdns_data:/etc/mosdns
+volumes:
+  mosdns_data:
 version: '3.8'
 ```
 
@@ -143,12 +163,12 @@ spec:
   - name: dns-tcp
     protocol: TCP
     port: 53
-    targetPort: 53
+    targetPort: 5353
     nodePort: 30054
   - name: dns-udp
     protocol: UDP
     port: 53
-    targetPort: 53
+    targetPort: 5353
     nodePort: 30054
   - name: api
     protocol: TCP
@@ -179,10 +199,10 @@ spec:
         - image: caleee/mosdns:latest
           name: mosdns
           ports:
-            - containerPort: 53
+            - containerPort: 5353
               name: dns-tcp
               protocol: TCP
-            - containerPort: 53
+            - containerPort: 5353
               name: dns-udp
               protocol: UDP
             - containerPort: 9091
@@ -198,6 +218,8 @@ spec:
             path: /opt/mosdns
             type: DirectoryOrCreate
 ```
+
+> 上述 hostPath 挂载到 `/etc/mosdns` 会遮蔽镜像内置的配置与规则；空目录（`DirectoryOrCreate` 首次创建时）会导致启动失败。请先确保 `/opt/mosdns` 中已有 `config.yaml` 与 `rule/`，或移除该 `volumeMounts` 使用镜像内置内容。
 
 ---
 

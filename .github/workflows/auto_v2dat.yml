@@ -75,6 +75,9 @@ jobs:
             -cf - etc/mosdns/rule | gzip -n > mosdns-rule.tar.gz
         sha256sum mosdns-rule.tar.gz > mosdns-rule.tar.gz.sha256sum
 
+    - name: Verify archive contract
+      run: bash .github/scripts/verify_rule_archive.sh mosdns-rule.tar.gz mosdns-rule.tar.gz.sha256sum
+
     - name: Check latest release tarball
       id: check
       run: |

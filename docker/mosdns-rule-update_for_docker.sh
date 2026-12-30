@@ -18,6 +18,8 @@ SHA_URL=$(curl -s $API_URL | grep -o "$RES_URL/v.*.tar.gz.sha256sum" | tail -1)
 FILE=$(basename "$URL")
 SHA_FILE=$(basename "$SHA_URL")
 LOG_FILE="/var/log/mosdns-rule-update.log"
+FINGERPRINT_FILE="/etc/mosdns/rule-release.sha256"
+SKIPPED=0
 TMP_DIR=$(mktemp -d) && cd "$TMP_DIR" || exit 1
 trap 'cd - > /dev/null && rm -rf "$TMP_DIR"' EXIT
 
@@ -45,6 +47,15 @@ check_url() {
     fi
 }
 
+download_checksum() {
+    log "INFO" "download_checksum" "Downloading ${SHA_FILE}..."
+    if ! curl --connect-timeout 5 -m 10 --ipv4 -kfsSLO "$SHA_URL"; then
+        log "ERROR" "curl" "Download ${SHA_FILE} failed."
+        exit 1
+    fi
+    log "INFO" "download_checksum" "Download ${SHA_FILE} successfully."
+}
+
 download_and_verify() {
     log "INFO" "download_and_verify" "Downloading ${FILE}..."
     if ! curl --connect-timeout 5 -m 60 --ipv4 -kfsSLO "$URL"; then
@@ -52,13 +63,6 @@ download_and_verify() {
         exit 1
     fi
     log "INFO" "download_and_verify" "Download ${FILE} successfully."
-
-    log "INFO" "download_and_verify" "Downloading ${SHA_FILE}..."
-    if ! curl --connect-timeout 5 -m 10 --ipv4 -kfsSLO "$SHA_URL"; then
-        log "ERROR" "curl" "Download ${SHA_FILE} failed."
-        exit 1
-    fi
-    log "INFO" "download_and_verify" "Download ${SHA_FILE} successfully."
 
     log "INFO" "download_and_verify" "Verify ${SHA_FILE} checksum..."
     if ! sha256sum -c -s "${SHA_FILE}"; then
@@ -78,20 +82,38 @@ unpick() {
 }
 
 restart() {
-    log "INFO" "restart" "Running inside a Docker container"
-    log "INFO" "reboot" "The file update is complete, and the container is about to restart."
-    reboot
+    log "INFO" "restart" "Signalling PID 1 (mosdns) with SIGTERM; the container restart policy will restart it."
+    # mosdns runs as PID 1 (see Dockerfile CMD with exec) and handles SIGTERM.
+    # BusyBox reboot (without -f) only sends SIGTERM to PID 1, which a shell PID 1
+    # ignores; reboot -f is blocked by the default Docker seccomp profile (no CAP_SYS_BOOT).
+    # Keep the container restart policy enabled (e.g. --restart always).
+    kill -TERM 1
 }
 
 update() {
     check_url
+    download_checksum
+    if [ -f "$FINGERPRINT_FILE" ] && cmp -s "$SHA_FILE" "$FINGERPRINT_FILE"; then
+        log "INFO" "update" "Rule data unchanged; skipping update."
+        SKIPPED=1
+        return 0
+    fi
+    SKIPPED=0
     download_and_verify
     unpick
+    if ! cp "$SHA_FILE" "$FINGERPRINT_FILE"; then
+        log "ERROR" "cp" "Failed to update ${FINGERPRINT_FILE}."
+        exit 1
+    fi
 }
 
 if [ $# -eq 0 ]; then
     update
-    restart
+    if [ "$SKIPPED" -eq 1 ]; then
+        log "INFO" "main" "Rule data unchanged; container restart skipped."
+    else
+        restart
+    fi
 else
     case "$1" in
     update)
