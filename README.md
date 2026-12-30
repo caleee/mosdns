@@ -1,4 +1,4 @@
-Linux上快速部署使用[mosdns](https://github.com/IrineSistiana/mosdns)，每日打包更新分流数据。
+Linux上快速部署使用[mosdns](https://github.com/IrineSistiana/mosdns)，每周打包更新分流数据。
 
 ## 项目核心内容
 
@@ -13,8 +13,8 @@ Linux上快速部署使用[mosdns](https://github.com/IrineSistiana/mosdns)，�
 
 - [配置文件](https://github.com/caleee/mosdns/blob/main/etc/mosdns/config.yaml)是一个即用的配置，常用功能和规则已设置，详见下方 [配置说明](### 配置说明)
 
-- **[Releases](https://github.com/caleee/mosdns/releases)** `mosdns-rule.tar.gz`包含配置文件所需的规则文件（解压后位于`etc/mosdns/rule/`），其中的`GEOIP`(IP分流数据)、`GEOSITE`(域名数据)每日从上游拉取，由`Actions`自动发布为 release 资产，不再提交进 git 历史；仓库内`etc/mosdns/rule/`仅保留静态自定义规则。
-- [GitHub Actions](https://github.com/caleee/mosdns/tree/main/.github/workflows) 构建docker镜像等功能 [镜像地址](https://hub.docker.com/r/caleee/mosdns)
+- **[Releases](https://github.com/caleee/mosdns/releases)** `mosdns-rule.tar.gz`包含配置文件所需的规则文件（解压后位于`etc/mosdns/rule/`），其中的`GEOIP`(IP分流数据)、`GEOSITE`(域名数据)每周从上游拉取，由`Actions`自动发布为 release 资产，不再提交进 git 历史；仓库内`etc/mosdns/rule/`仅保留静态自定义规则。
+- [GitHub Actions](https://github.com/caleee/mosdns/tree/main/.github/workflows) 构建docker镜像（每日检测上游 mosdns 新版本，有新版本时自动构建发布）、每日上游兼容性冒烟验证等功能 [镜像地址](https://hub.docker.com/r/caleee/mosdns)，已验证上游版本见 [UPSTREAM.md](UPSTREAM.md)
 
 ### 快速开始
 
@@ -70,8 +70,7 @@ crontab -e
 
 一键设置计划任务(慎用)
 ```bash
-echo "$(crontab -l ; echo -e "\n# mosdns rules update\n0 3 * * * /bin/sh /usr/local/mosdns.sh update-rules")" | crontab - &
-& crontab -l
+(crontab -l 2>/dev/null; printf '\n# mosdns rules update\n0 3 * * * /bin/sh /usr/local/bin/mosdns.sh update-rules\n') | crontab - && crontab -l
 ```
 
 ### 卸载
@@ -207,26 +206,18 @@ spec:
 #### 默认配置：`etc/mosdns/config.yaml`
 
 + API：关闭
-+ 缓存相关功能：关闭
-+ 去广告功能：关闭
++ 缓存：开启
+  + DNS 缓存大小：55462条
+  + 乐观缓存 TTL：开启，无访问的过期时间 21600秒 (要禁用乐观缓存，需将 `lazy_cache_ttl` 设置为 0)
+  + 自动保存缓存：开启，保存路径 `/etc/mosdns/cache.dump`，间隔 3600秒
+  + 覆盖 TTL 值：600-86400(秒)
++ 去广告功能：开启（使用 `geosite_category-ads-all.txt` 规则）
 + Cloudflare 自选 IP：关闭
-+ 日志：开启(info)
++ 日志：开启(info)，输出到 stdout（systemd 下用 `journalctl -u mosdns`，Docker 下用 `docker logs`）
 + apple相关域名国内解析(alidns)
 + 防泄漏(fallback: 远程DNS服务器)
-+ 启用 EDNS 客户端子网
-+ TCP/DoT 连接复用
++ DoH 连接复用（`enable_pipeline`）
 + DNS 服务器并发请求数：2
-
-#### 默认配置+缓存配置：`etc/mosdns/config_cache.yaml`
-
-+ DNS 缓存大小：55462条
-+ 乐观缓存 TTL：
-  + 开启
-  + 无访问的过期时间：21600秒 (要禁用乐观缓存，则此项设置为 0)
-+ 自动保存缓存(避免cache因为系统或进程复位丢失，保存路径：/etc/mosdns/cache.dump)
-  + 开启
-  + 自动保存缓存间隔：3600秒
-+ 覆盖 TTL 值：600-86400(秒)
 
 ---
 

@@ -2,17 +2,54 @@ name: auto_image
 
 on:
   schedule:
-    - cron: '0 0 8 * *'
+    - cron: '0 3 * * *'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.upstream.outputs.tag }}
+      changed: ${{ steps.upstream.outputs.changed }}
+    steps:
+      - name: Check upstream mosdns release
+        id: upstream
+        run: |
+          set -e
+          TAG=$(gh api repos/IrineSistiana/mosdns/releases/latest --jq .tag_name)
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          STATUS=$(curl -s --connect-timeout 5 -m 15 -o /dev/null -w '%{http_code}' \
+            "https://hub.docker.com/v2/repositories/${DOCKERHUB_USERNAME}/mosdns/tags/mosdns-${TAG}")
+          case "$STATUS" in
+            200)
+              echo "changed=false" >> "$GITHUB_OUTPUT"
+              echo "Image for mosdns ${TAG} already exists; nothing to publish."
+              ;;
+            404)
+              echo "changed=true" >> "$GITHUB_OUTPUT"
+              echo "Upstream mosdns ${TAG} has not been published as an image yet."
+              ;;
+            *)
+              echo "Unexpected Docker Hub status ${STATUS} while checking tag mosdns-${TAG}" >&2
+              exit 1
+              ;;
+          esac
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+
   docker:
+    needs: check
+    if: needs.check.outputs.changed == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Check out the repository
         uses: actions/checkout@v4
         with:
-          fetch-depth: 1        
+          fetch-depth: 1
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
@@ -30,10 +67,10 @@ jobs:
         id: extract_version
         run: |
           REPO=${{ secrets.DOCKERHUB_USERNAME }}/mosdns
-          LATEST_VERSION=$(curl -s "https://hub.docker.com/v2/repositories/$REPO/tags/?page_size=100" | grep -oP '"name":\s*"\K[0-9]+\.[0-9]+\.[0-9]+' | sort -V | tail -n 1)
+          LATEST_VERSION=$(curl -s --connect-timeout 5 -m 20 "https://hub.docker.com/v2/repositories/$REPO/tags/?page_size=100" | grep -oP '"name":\s*"\K[0-9]+\.[0-9]+\.[0-9]+' | sort -V | tail -n 1)
           LATEST_VERSION=${LATEST_VERSION:-"1.0.0"}
-          VERSION=$(echo $LATEST_VERSION | awk -F. -v OFS=. '{$NF += 1 ; print}')
-          echo "VERSION=$VERSION" >> $GITHUB_ENV
+          VERSION=$(echo "$LATEST_VERSION" | awk -F. -v OFS=. '{$NF += 1 ; print}')
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
 
       - name: Build and push
         uses: docker/build-push-action@v5
@@ -43,3 +80,4 @@ jobs:
           tags: |
             ${{ secrets.DOCKERHUB_USERNAME }}/mosdns:${{ env.VERSION }}
             ${{ secrets.DOCKERHUB_USERNAME }}/mosdns:latest
+            ${{ secrets.DOCKERHUB_USERNAME }}/mosdns:mosdns-${{ needs.check.outputs.tag }}
