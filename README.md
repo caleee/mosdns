@@ -13,7 +13,7 @@ Linux上快速部署使用[mosdns](https://github.com/IrineSistiana/mosdns)，�
 
 - [配置文件](https://github.com/caleee/mosdns/blob/main/etc/mosdns/config.yaml)是一个即用的配置，常用功能和规则已设置，详见下方 [配置说明](### 配置说明)
 
-- **[Releases](https://github.com/caleee/mosdns/releases)** `mosdns-rule.tar.gz`包含配置文件所需的规则文件**[tree](https://github.com/caleee/mosdns/tree/main/etc/mosdns/rule)**，其中的`GEOIP`(IP分流数据)、`GEOSITE`(域名数据)，每日从上游拉取，每日自动更新，详见`Actions`。
+- **[Releases](https://github.com/caleee/mosdns/releases)** `mosdns-rule.tar.gz`包含配置文件所需的规则文件（解压后位于`etc/mosdns/rule/`），其中的`GEOIP`(IP分流数据)、`GEOSITE`(域名数据)每日从上游拉取，由`Actions`自动发布为 release 资产，不再提交进 git 历史；仓库内`etc/mosdns/rule/`仅保留静态自定义规则。
 - [GitHub Actions](https://github.com/caleee/mosdns/tree/main/.github/workflows) 构建docker镜像等功能 [镜像地址](https://hub.docker.com/r/caleee/mosdns)
 
 ### 快速开始

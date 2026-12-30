@@ -3,3 +3,7 @@
 
 # pycharm
 .idea
+
+# Generated geo rule data (published as GitHub Releases assets, not tracked in git)
+etc/mosdns/rule/geosite_*.txt
+etc/mosdns/rule/geoip-*.txt
