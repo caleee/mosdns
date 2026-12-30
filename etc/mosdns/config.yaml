@@ -54,7 +54,7 @@ plugins:
       type: redirect
     - args:
         files:
-            - /etc/mosdns/rule/disable-ads.txt
+            - /etc/mosdns/rule/geosite_category-ads-all.txt
       tag: adlist
       type: domain_set
     - args:
@@ -64,17 +64,14 @@ plugins:
       type: domain_set
     - args:
         files:
-            - /etc/mosdns/rule/cloudflare-cidr.txt
-      tag: cloudflare_cidr
-      type: ip_set
-    - args:
-        files:
             - /etc/mosdns/rule/prefer-ipv4.txt
       tag: prefer_ipv4
       type: domain_set
     - args:
-        lazy_cache_ttl: 0
-        size: 0
+        dump_file: /etc/mosdns/cache.dump
+        dump_interval: 3600
+        lazy_cache_ttl: 21600
+        size: 55462
       tag: lazy_cache
       type: cache
     - args:
@@ -115,10 +112,6 @@ plugins:
       tag: forward_remote
       type: forward
     - args:
-        - exec: forward_edns0opt 8
-      tag: forward_edns0opt
-      type: sequence
-    - args:
         - matches:
             - qname $prefer_ipv4
           exec: prefer_ipv4
@@ -126,7 +119,7 @@ plugins:
       tag: forward_remote_upstream
       type: sequence
     - args:
-        - exec: ttl 0-0
+        - exec: ttl 600-86400
       tag: modify_ttl
       type: sequence
     - args:
@@ -209,6 +202,12 @@ plugins:
     - args:
         - exec: $hosts
         - exec: jump has_resp_sequence
+        - exec: $lazy_cache
+          matches:
+            - '!qname $ddnslist'
+            - '!qname $blocklist'
+            - '!qname $adlist'
+            - '!qname $local_ptr'
         - exec: $redirect
         - exec: jump has_resp_sequence
         - exec: $query_is_apple_domain
